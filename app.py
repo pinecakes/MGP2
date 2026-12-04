@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from auth import AuthenticationSystem, extract_session_token
 from sessions import Session, SessionStore
+from protected import ProtectedRouter
+from resources import seeded_stores
 
 logger = logging.getLogger("mgp2.app")
 
@@ -29,6 +31,8 @@ PUBLIC_SESSION_CREATION_ROUTE = False
 LOGOUT_PATH = "/logout"
 SESSION_STATUS_PATH = "/session"
 LOGIN_REDIRECT_PATH = "/login"
+LOGIN_PATH = "/login"
+MAX_BODY_BYTES = 64 * 1024
 API_UNAUTHENTICATED_STATUS = 401
 
 AUTH_ERROR_MESSAGE = "error has occurred"
@@ -73,6 +77,8 @@ class Application:
     def __init__(self) -> None:
         self.session_store = SessionStore(SESSION_ID_BYTES)
         self.auth = AuthenticationSystem(self.session_store)
+        self.users, self.records = seeded_stores()
+        self.router = ProtectedRouter(self.users, self.records, self.session_store)
 
     def create_session(
         self,
@@ -159,8 +165,81 @@ def make_handler(app: Application) -> type:
             if method == "HEAD" and path == SESSION_STATUS_PATH:
                 self._handle_session_status(head_only=True)
                 return
+            if method == "POST" and path == LOGIN_PATH:
+                self._handle_login()
+                return
+            if self._app().router.is_protected_path(path):
+                self._handle_protected(method, path)
+                return
 
             self._send_error(HTTPStatus.NOT_FOUND, "not found")
+
+        def _read_json_body(self):
+            raw_length = self.headers.get("Content-Length")
+            if raw_length is None:
+                return None
+            length = int(raw_length)
+            if length < 0 or length > MAX_BODY_BYTES:
+                raise ValueError("bad Content-Length")
+            if length == 0:
+                return None
+            data = self.rfile.read(length)
+            return json.loads(data.decode("utf-8"))
+        
+        def _handle_login(self) -> None:
+            app = self._app()
+            try:
+                body = self._read_json_body()
+            except ValueError:
+                self._send_error(HTTPStatus.BAD_REQUEST, "invalid request body")
+                return
+            if not isinstance(body, dict):
+                self._send_error(HTTPStatus.BAD_REQUEST, "invalid request body")
+                return
+
+            user = app.users.verify(body.get("username"), body.get("password"))
+            if user is None:
+                self._send_error(HTTPStatus.UNAUTHORIZED, "invalid username or password")
+                return
+
+            old_token = extract_session_token(self.headers.get("Cookie"))
+            if old_token:
+                app.session_store.invalidate(old_token)
+            session = app.create_session(user_id=user.user_id, role=user.role)
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True, "user_id": user.user_id, "role": user.role},
+                extra_headers=[("Set-Cookie", app.session_cookie(session.session_id))],
+            )
+
+        def _handle_protected(self, method: str, path: str) -> None:
+            app = self._app()
+            outcome = app.auth.authenticate(self.headers.get("Cookie"))
+            if outcome.error:
+                self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, AUTH_ERROR_MESSAGE)
+                return
+
+            body = None
+            if method in ("POST", "PUT", "PATCH"):
+                try:
+                    body = self._read_json_body()
+                except ValueError:
+                    self._send_error(HTTPStatus.BAD_REQUEST, "invalid request body")
+                    return
+            
+            session = outcome.session if outcome.authenticated else None
+            response = app.router.dispatch(method, path, session, body)
+            if response is None:
+                self._send_error(HTTPStatus.NOT_FOUND, "not found")
+            elif response.unauthenticated:
+                self._unauthenticated()
+            else:
+                self._send_json(
+                    HTTPStatus(response.status),
+                    response.body if response.body is not None else {},
+                    extra_headers=response.headers,
+                    head_only=(method == "HEAD"),
+                )
 
         def _handle_logout(self) -> None:
             app = self._app()
