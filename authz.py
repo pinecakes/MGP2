@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Optional
 from sessions import Session
 
-logger = logging.getLogger("mpg2.authz")
+logger = logging.getLogger("mgp2.authz")
 
 ROLE_USER = "user"
 ROLE_ADMIN = "admin"
@@ -43,12 +43,13 @@ def require_role(principal: Principal, role: str) -> None:
         raise Forbidden("role", f"required_role={role}")
 
 def require_owner_or_admin(principal: Principal, owner_id: str, resource: str) -> None:
-    if principal.is_admin or principal.user_id == ownder_id:
+    if principal.is_admin or principal.user_id == owner_id:
         return
     raise Forbidden("ownership", f"resource={resource} owner_id={owner_id}")
 
 def log_violation(principal: Optional[Principal], method: str, path: str, err: Forbidden) -> None:
     logger.warning(
+        "ACCESS_VIOLATION type=%s user_id=%s role=%s method=%s path=%s %s",
         err.kind,
         principal.user_id if principal else None,
         principal.role if principal else None,
