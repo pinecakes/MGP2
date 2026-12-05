@@ -135,20 +135,6 @@ A user's role is copied from the user directory into the **server-side session**
 
 ---
 
-## Where each security requirement is enforced
-
-Requirement numbers match the specifications document.
-
-| Req | Requirement (short) | Enforced in |
-|---|---|---|
-| R1 | A concluded session's token is rejected | `app.py` `_handle_logout()` calls `SessionStore.invalidate()` in `sessions.py`; `SessionStore.validate()` rejects invalidated tokens, so a replayed token is treated as anonymous |
-| R2 | No input to the authentication system can crash it | `auth.py` `AuthenticationSystem.authenticate()` catches every exception, logs it and returns an error outcome; the client sees only "error has occurred" |
-| R3 | No input or internal error can crash the application | `app.py` `handle_one_request()` and `_dispatch()` catch every exception, log the details and send "a general error occurred"; path length, cookie length, token length and body size are all capped |
-| R4 | Users can only access their own records | `authz.py` `require_owner_or_admin()`, called by `_load_record_for()` in `protected.py` for every P1/P2 request; violations return 403 and are logged |
-| R5 | Role comes only from the server-side session | `authz.py` `principal_from_session()` builds the user's identity from the validated `Session` only; unknown roles fail closed |
-| R6 | Standard users get 403 on admin-only operations | `authz.py` `require_role()`, called at the top of each P3 handler in `protected.py`; violations return 403 and are logged |
-| R7 | Anonymous requests never reach protected data | `protected.py` `ProtectedRouter.dispatch()` returns 401 / redirects to login before any handler runs |
-
 ### Security logging
 
 The server writes its log to the terminal it's running in. Every refused request produces a line like:
