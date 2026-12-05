@@ -8,8 +8,8 @@ We've built a small web service where users can keep private records. It uses se
 - **User**
 - **Admin**
 
-**Spec doc (QAS + Reqs):**
-['Specifications.pdf'](Specifications.pdf)
+**Spec doc:**
+['MGP 2.1 Team ZAP.pdf'](MGP 2.1 Team ZAP.pdf)
 
 ---
 
